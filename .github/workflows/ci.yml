@@ -1,0 +1,79 @@
+name: CI
+
+# Every push / PR to master. Also called by release.yml before building.
+#   fmt      — seconds; fails fast on formatting
+#   test     — clippy + tests on Linux, Windows, macOS (one compile each)
+#   android  — APK build check (skipped when release.yml calls this)
+
+on:
+  push:
+    branches: [ "master", "main" ]
+  pull_request:
+    branches: [ "master", "main" ]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      skip-android:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A new push cancels the still-running CI for the same branch / PR.
+concurrency:
+  group: ci-${{ github.workflow_ref }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - run: cargo fmt --all -- --check
+
+  test:
+    name: Test — ${{ matrix.name }}
+    needs: fmt
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      # Run every platform even if one fails, so you see the full picture
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux,   runner: ubuntu-22.04 }
+          - { name: Windows, runner: windows-latest }
+          - { name: macOS,   runner: macos-latest }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: test
+
+      - name: Clippy (desktop)
+        run: cargo clippy --all-targets -- -D warnings
+
+      # The mobile feature compiles on the host too, so lint it here without
+      # paying for an NDK build.
+      - name: Clippy (mobile)
+        if: runner.os == 'Linux'
+        run: cargo clippy --no-default-features --features mobile -- -D warnings
+
+      # Not --all-features: `desktop` and `mobile` are exclusive (main.rs
+      # rejects both at once). Default features = desktop.
+      - name: Tests
+        run: cargo test
+
+  android:
+    name: Android
+    needs: fmt
+    if: ${{ !inputs.skip-android }}
+    uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ github.sha }}

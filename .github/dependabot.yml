@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # Keeps actions/checkout@v4, softprops/action-gh-release@v2, … current
+  - package-ecosystem: github-actions
+    directories: [ "/", "/.github/actions/*" ]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: [ "*" ]

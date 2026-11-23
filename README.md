@@ -5,7 +5,7 @@
   <p><i>Terminal-style git branch visualizer — built with Rust + Dioxus</i></p>
 
   <p>
-   <img src="https://img.shields.io/github/actions/workflow/status/MahiroJV/git-tree/test.yml?label=CI%2FCD&logo=githubactions" />
+   <img src="https://img.shields.io/github/actions/workflow/status/MahiroJV/git-tree/ci.yml?label=CI%2FCD&logo=githubactions" />
    <img src="https://img.shields.io/badge/Rust-1.75+-orange" />
    <img src="https://img.shields.io/badge/Dioxus-UI_Framework-purple?style=flat&logo=rust" />
    <img src="https://img.shields.io/badge/Built%20with-Claude-CC785C?style=flat&logo=anthropic&logoColor=white" alt="Built with Claude">
@@ -279,8 +279,8 @@ Or run it on a connected phone / emulator with hot reload:
 dx serve --platform android --no-default-features --features mobile
 ```
 
-**CI:** `build-android.yml` builds the APK on every push, and
-`deploy-android.yml` attaches it to the GitHub release on `v*` tags.
+**CI:** `ci.yml` builds the APK on every push (via `android.yml`), and
+`release.yml` signs it and attaches it to the GitHub release on `v*` tags.
 
 **Release signing (optional):** without configuration the APK is signed
 with a throw-away debug key, so phones refuse to update one release over

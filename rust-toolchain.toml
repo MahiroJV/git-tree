@@ -1,0 +1,6 @@
+# Pinned so CI and local builds use the same compiler. Bump on purpose
+# (and let CI prove it) instead of picking up whatever `stable` is today.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

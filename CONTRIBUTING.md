@@ -27,7 +27,7 @@ sudo apt-get install -y \
 
 ### Windows
 
-Needs Perl + NASM for OpenSSL vendored build. See `.github/workflows/test.yml` for exact setup if stuck.
+Needs Perl + NASM for OpenSSL vendored build. See `.github/actions/setup/action.yml` for exact setup if stuck.
 
 ## Run it
 

@@ -1,0 +1,139 @@
+name: Android APK
+
+# Reusable: builds the arm64 APK with the same script used locally
+# (scripts/android-setup.sh build). Called by ci.yml (unsigned check) and
+# release.yml (signed with the release key when one is configured).
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Name used in the APK file name (tag or short SHA)"
+        type: string
+        required: true
+      sign:
+        description: "Re-sign with the release keystore if the secrets exist"
+        type: boolean
+        default: false
+      artifact-name:
+        type: string
+        default: android-apk
+      retention-days:
+        type: number
+        default: 7
+    outputs:
+      signing:
+        description: "release or debug"
+        value: ${{ jobs.apk.outputs.signing }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Must match NDK_VERSION / PLATFORM / BUILD_TOOLS in scripts/android-setup.sh
+  NDK_VERSION: "27.2.12479018"
+  ANDROID_PLATFORM: "android-34"
+  ANDROID_BUILD_TOOLS: "34.0.0"
+  DIOXUS_CLI_VERSION: "0.6.3"
+
+jobs:
+  apk:
+    name: Android arm64
+    runs-on: ubuntu-latest
+    # First build compiles vendored OpenSSL + libgit2 for Android
+    timeout-minutes: 60
+    outputs:
+      signing: ${{ steps.sign.outputs.signing }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          targets: aarch64-linux-android
+          cache-key: android
+          system-deps: "false"
+
+      # Gradle (as driven by dx 0.6) needs JDK 17
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK + NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;${{ env.ANDROID_PLATFORM }}
+            build-tools;${{ env.ANDROID_BUILD_TOOLS }}
+            ndk;${{ env.NDK_VERSION }}
+
+      - name: Export NDK path
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # Prebuilt dx binary when available, otherwise compiled from source
+      - uses: cargo-bins/cargo-binstall@v1.28.0
+
+      - name: Install Dioxus CLI
+        run: cargo binstall "dioxus-cli@$DIOXUS_CLI_VERSION" --no-confirm --locked
+
+      - name: Build APK
+        id: apk
+        run: ./scripts/android-setup.sh build
+
+      # `dx bundle` swallows compiler/build-script output and only prints
+      # "Cargo build failed". On failure, rerun the Rust part with plain cargo
+      # and the same NDK settings dx uses, so the real error is in the log.
+      - name: Show real build error (only if APK build failed)
+        if: failure() && steps.apk.outcome == 'failure'
+        run: |
+          TC="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export ANDROID_NATIVE_API_LEVEL=24
+          export ANDROID_NDK_ROOT="$NDK_HOME"
+          export TARGET_CC="$TC/clang" TARGET_CXX="$TC/clang++" TARGET_AR="$TC/llvm-ar" TARGET_RANLIB="$TC/llvm-ranlib"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-clang"
+          cargo build --release --target aarch64-linux-android \
+            --no-default-features --features mobile -vv 2>&1 | tail -n 150
+          exit 1
+
+      # dx signs with a throw-away debug key that changes every run, so
+      # Android refuses to update one release over another. With a keystore
+      # in secrets (README → Android → Release signing) re-sign with a stable
+      # key. Secrets can't be read in `if:`, so check them in the script.
+      - name: Rename + sign APK
+        id: sign
+        env:
+          VERSION: ${{ inputs.version }}
+          SIGN: ${{ inputs.sign }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p out
+          APK="out/git-tree-${VERSION}-android-arm64.apk"
+          mv "$(ls dist/*.apk | head -1)" "$APK"
+          if [ "$SIGN" = "true" ] && [ -n "$KEYSTORE_BASE64" ]; then
+            TOOLS="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            "$TOOLS/zipalign" -f -p 4 "$APK" "$RUNNER_TEMP/aligned.apk"
+            "$TOOLS/apksigner" sign \
+              --ks "$RUNNER_TEMP/release.jks" \
+              --ks-pass env:KEYSTORE_PASSWORD \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass env:KEY_PASSWORD \
+              --out "$APK" "$RUNNER_TEMP/aligned.apk"
+            "$TOOLS/apksigner" verify --print-certs "$APK"
+            rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/aligned.apk"
+            echo "signing=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "signing=debug" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: out/*.apk
+          retention-days: ${{ inputs.retention-days }}
+          if-no-files-found: error

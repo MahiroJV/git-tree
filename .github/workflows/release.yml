@@ -1,0 +1,220 @@
+name: Release
+
+# On a v* tag:
+#   verify   — tag must match Cargo.toml version
+#   ci       — fmt + clippy + tests (ci.yml, Android skipped: built below)
+#   linux / windows / macos / android — build + package, in parallel
+#   publish  — ONE job creates the GitHub release with every asset, only
+#              after all platforms succeeded. No partial releases, no races.
+
+on:
+  push:
+    tags: [ "v*" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  BIN: git-tree
+  VERSION: ${{ github.ref_name }}
+
+jobs:
+  verify:
+    name: Verify tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches Cargo.toml
+        run: |
+          CARGO_VERSION="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          if [ "$CARGO_VERSION" != "$VERSION" ]; then
+            echo "::error::Tag $VERSION does not match Cargo.toml version $CARGO_VERSION"
+            exit 1
+          fi
+
+  ci:
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+    with:
+      skip-android: true
+
+  linux:
+    name: Linux x86_64
+    needs: ci
+    # Oldest supported runner → oldest glibc → binary runs on more distros
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: release
+
+      - run: cargo build --release --locked
+
+      - name: Binary
+        run: |
+          mkdir -p out
+          cp "target/release/$BIN" "out/$BIN-linux-x86_64"
+          strip "out/$BIN-linux-x86_64"
+
+      - name: AppImage
+        env:
+          # Run linuxdeploy without FUSE
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          sudo apt-get install -y --no-install-recommends librsvg2-bin
+          wget -q -O linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy
+
+          ICON=AppDir/usr/share/icons/hicolor/256x256/apps/$BIN.png
+          mkdir -p AppDir/usr/bin "$(dirname "$ICON")"
+          cp "out/$BIN-linux-x86_64" "AppDir/usr/bin/$BIN"
+          cp assets/icon/svg/icon.svg "AppDir/$BIN.svg"
+          rsvg-convert -w 256 -h 256 assets/icon/svg/icon.svg > "$ICON"
+          cat > "AppDir/$BIN.desktop" <<DESKTOP
+          [Desktop Entry]
+          Name=git-tree
+          Comment=Terminal-style git branch visualizer
+          Exec=git-tree
+          Icon=git-tree
+          Terminal=false
+          Type=Application
+          Categories=Development;
+          DESKTOP
+          sed -i 's/^ *//' "AppDir/$BIN.desktop"
+
+          ./linuxdeploy --appdir AppDir \
+            -e "AppDir/usr/bin/$BIN" \
+            -d "AppDir/$BIN.desktop" \
+            -i "$ICON" \
+            --output appimage
+          mv "$(ls ./*.AppImage | grep -v linuxdeploy | head -1)" "out/$BIN-$VERSION-x86_64.AppImage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: out/
+          if-no-files-found: error
+
+  windows:
+    name: Windows x86_64
+    needs: ci
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: release
+
+      - run: cargo build --release --locked
+
+      # wix/main.wxs packages dist/git-tree-windows-x86_64.exe, so the MSI
+      # wraps exactly the .exe we ship (cargo wix --no-build).
+      - name: Binary
+        shell: bash
+        run: |
+          mkdir -p dist out
+          cp "target/release/$BIN.exe" "dist/$BIN-windows-x86_64.exe"
+          cp "dist/$BIN-windows-x86_64.exe" out/
+
+      - uses: cargo-bins/cargo-binstall@v1.28.0
+      - run: cargo binstall cargo-wix@0.3.9 --no-confirm --locked
+
+      - name: MSI installer
+        run: cargo wix --no-build --nocapture --output "out/$env:BIN-$env:VERSION-x86_64.msi"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: out/
+          if-no-files-found: error
+
+  macos:
+    name: macOS arm64
+    needs: ci
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: release
+
+      - run: cargo build --release --locked
+
+      - name: Binary + tarball
+        run: |
+          mkdir -p out
+          cp "target/release/$BIN" "out/$BIN-macos-arm64"
+          strip "out/$BIN-macos-arm64"
+          tar -C out -czf "out/$BIN-$VERSION-macos-arm64.tar.gz" "$BIN-macos-arm64"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: out/
+          if-no-files-found: error
+
+  android:
+    name: Android
+    needs: ci
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+    with:
+      version: ${{ github.ref_name }}
+      sign: true
+      artifact-name: release-android
+
+  publish:
+    name: Publish GitHub Release
+    needs: [linux, windows, macos, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist/
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # Notes = CHANGELOG.md section for this version if there is one,
+      # then the install instructions for every platform.
+      - name: Release notes
+        env:
+          SIGNING: ${{ needs.android.outputs.signing }}
+        run: |
+          {
+            if [ -f CHANGELOG.md ]; then
+              awk "/^## \[?${VERSION#v}\]?/{found=1; next} found && /^## /{exit} found{print}" CHANGELOG.md
+            fi
+            sed "s/{{VERSION}}/$VERSION/g" .github/release-notes.md
+            if [ "$SIGNING" = "debug" ]; then
+              echo
+              echo "> The APK is signed with a CI debug key. Android will not update"
+              echo "> an older git-tree over it — uninstall the previous version first."
+            fi
+          } > release_notes.md
+          cat release_notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: "git-tree ${{ github.ref_name }}"
+          body_path: release_notes.md
+          # Appends GitHub's auto-generated "What's Changed" list
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: dist/*
