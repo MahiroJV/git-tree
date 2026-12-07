@@ -28,7 +28,7 @@ jobs:
     name: Verify tag
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Tag matches Cargo.toml
         run: |
           CARGO_VERSION="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
@@ -49,7 +49,7 @@ jobs:
     # Oldest supported runner → oldest glibc → binary runs on more distros
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache-key: release
@@ -95,7 +95,7 @@ jobs:
             --output appimage
           mv "$(ls ./*.AppImage | grep -v linuxdeploy | head -1)" "out/$BIN-$VERSION-x86_64.AppImage"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: out/
@@ -106,7 +106,7 @@ jobs:
     needs: ci
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache-key: release
@@ -122,13 +122,13 @@ jobs:
           cp "target/release/$BIN.exe" "dist/$BIN-windows-x86_64.exe"
           cp "dist/$BIN-windows-x86_64.exe" out/
 
-      - uses: cargo-bins/cargo-binstall@v1.28.0
+      - uses: cargo-bins/cargo-binstall@v1.29.0
       - run: cargo binstall cargo-wix@0.3.9 --no-confirm --locked
 
       - name: MSI installer
         run: cargo wix --no-build --nocapture --output "out/$env:BIN-$env:VERSION-x86_64.msi"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-windows
           path: out/
@@ -139,7 +139,7 @@ jobs:
     needs: ci
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache-key: release
@@ -153,7 +153,7 @@ jobs:
           strip "out/$BIN-macos-arm64"
           tar -C out -czf "out/$BIN-$VERSION-macos-arm64.tar.gz" "$BIN-macos-arm64"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-macos
           path: out/
@@ -176,9 +176,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: dist/
@@ -209,7 +209,7 @@ jobs:
           } > release_notes.md
           cat release_notes.md
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           name: "git-tree ${{ github.ref_name }}"
           body_path: release_notes.md
