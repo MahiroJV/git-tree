@@ -122,7 +122,7 @@ jobs:
           cp "target/release/$BIN.exe" "dist/$BIN-windows-x86_64.exe"
           cp "dist/$BIN-windows-x86_64.exe" out/
 
-      - uses: cargo-bins/cargo-binstall@v1.29.0
+      - uses: cargo-bins/cargo-binstall@v1.30.0
       - run: cargo binstall cargo-wix@0.3.9 --no-confirm --locked
 
       - name: MSI installer

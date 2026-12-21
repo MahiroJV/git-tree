@@ -73,7 +73,7 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       # Prebuilt dx binary when available, otherwise compiled from source
-      - uses: cargo-bins/cargo-binstall@v1.29.0
+      - uses: cargo-bins/cargo-binstall@v1.30.0
 
       - name: Install Dioxus CLI
         run: cargo binstall "dioxus-cli@$DIOXUS_CLI_VERSION" --no-confirm --locked
